@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>TRAP DEVIL: 250 LEVELS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0d16;color:#fff;font-family:system-ui,Arial;min-height:100vh;display:flex;justify-content:center;align-items:center}
+#wrap{width:min(100%,1000px);padding:10px}header{display:flex;justify-content:space-between;align-items:center;margin:0 4px 9px}
+h1{font-size:clamp(21px,5vw,34px);margin:0;letter-spacing:2px;color:#ff505e;text-shadow:0 0 15px #f33}
+#stats{text-align:right;font-size:13px;color:#d5d7e7}#stats strong{color:#fff;font-size:17px}
+canvas{width:100%;height:auto;display:block;border:2px solid #444b6d;border-radius:12px;background:#191e33;touch-action:none;box-shadow:0 12px 40px #0009}
+#hint{text-align:center;color:#c0c3d5;font-size:12px;margin:8px 0}
+#controls{display:flex;justify-content:space-between;max-width:550px;margin:auto;gap:15px;touch-action:none}
+.group{display:flex;gap:12px}.ctl{width:68px;height:58px;border:1px solid #666e91;border-radius:15px;background:#292f4b;color:#fff;font-size:24px;font-weight:800;box-shadow:0 4px 0 #151827;touch-action:none;user-select:none}
+#jump{width:100px;background:#a52e3d;border-color:#f66;font-size:15px}
+#bottom{display:flex;justify-content:center;gap:10px;margin-top:10px}
+.small{background:#242943;color:#eee;border:1px solid #59617e;border-radius:9px;padding:8px 14px;font-weight:700}
+</style></head>
+<body><div id="wrap">
+<header><h1>TRAP DEVIL 😈</h1><div id="stats">LEVEL <strong id="level">1</strong> / 250<br><span id="state">Reach the exit… if you can.</span></div></header>
+<canvas id="game" width="900" height="500"></canvas>
+<div id="hint">Move: ◀ ▶ / A D &nbsp; • &nbsp; Jump: JUMP / SPACE / ↑ &nbsp; • &nbsp; Restart: R</div>
+<div id="controls"><div class="group"><button class="ctl" id="left">◀</button><button class="ctl" id="right">▶</button></div><button class="ctl" id="jump">JUMP</button></div>
+<div id="bottom"><button class="small" id="restart">RESTART LEVEL</button><button class="small" id="sound">SOUND: ON</button></div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),g=canvas.getContext('2d'),W=900,H=500;
+const levelText=document.getElementById('level'),stateText=document.getElementById('state');
+let level=1,world=0,camera=0,player,platforms=[],traps=[],particles=[],keys={},touch={left:false,right:false,jump:false};
+let dead=false,clear=false,frame=0,deathTimer=0,clearTimer=0,sound=true,audio=null,checkpoint=0;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function beep(freq=180,dur=.08){if(!sound)return;try{audio=audio||new(window.AudioContext||window.webkitAudioContext)();let o=audio.createOscillator(),v=audio.createGain();o.connect(v);v.connect(audio.destination);o.frequency.value=freq;v.gain.value=.035;o.start();v.gain.exponentialRampToValueAtTime(.001,audio.currentTime+dur);o.stop(audio.currentTime+dur)}catch(e){}}
+function rnd(seed){let x=Math.sin(seed*127.1+level*311.7)*43758.5453;return x-Math.floor(x)}
+function build(n){
+ level=n;levelText.textContent=n;stateText.textContent='Find the exit. Trust nothing.';
+ const difficulty=Math.min(1,(n-1)/45),segmentCount=7+Math.min(8,Math.floor(n/18));
+ world=segmentCount*310+260;platforms=[];traps=[];particles=[];camera=0;frame=0;dead=false;clear=false;deathTimer=0;clearTimer=0;
+ // Start and finish platforms
+ platforms.push({x:0,y:430,w:190,h:70});
+ platforms.push({x:world-230,y:430,w:230,h:70});
+ for(let i=0;i<segmentCount;i++){
+   let base=180+i*310, r=rnd(i+1), gap=38+Math.floor(r*42)+difficulty*28;
+   let y=430-Math.floor(rnd(i+20)*Math.min(125,30+n*1.1));
+   let width=clamp(240-gap,105,210);
+   platforms.push({x:base,y,w:width,h:500-y,kind:'normal'});
+   // extra stepping stones later
+   if(n>3&&rnd(i+70)<.75)platforms.push({x:base+width+gap*.30,y:y-65-rnd(i+90)*30,w:65+Math.floor(rnd(i+100)*55),h:15,kind:'stone'});
+   let type=(i+n)%7;
+   if(type===0||n>=4&&rnd(i+130)<.6)traps.push({type:'spikes',x:base+45+rnd(i+3)*(width-80),y:y-18,w:35+Math.floor(rnd(i+5)*32),h:18});
+   if(n>=2&&type===1)traps.push({type:'collapse',x:base+25,y:y-5,w:Math.min(75,width-30),h:10,trigger:false,t:0});
+   if(n>=5&&type===2)traps.push({type:'pop',x:base+width-38,y:y-22,w:30,h:22,trigger:false,t:0});
+   if(n>=8&&type===3)traps.push({type:'fake',x:base+15,y:y-10,w:Math.min(75,width-20),h:10});
+   if(n>=12&&type===4)traps.push({type:'moving',x:base+width/2,y:y-30,w:38,h:25,origin:base+width/2,phase:rnd(i+44)*6.28});
+   if(n>=18&&type===5)traps.push({type:'falling',x:base+width-35,y:y-85,w:24,h:24,vy:0,active:false});
+   if(n>=25&&type===6)traps.push({type:'chaser',x:base+width-10,y:y-32,w:25,h:25,origin:base+width-10});
+ }
+ // Some levels contain a deliberately deceptive exit approach
+ const exitY= n%5===0?365:350;
+ platforms.push({x:world-230,y:430,w:230,h:70});
+ let door={x:world-90,y:exitY,w:42,h:80};
+ if(n%6===0)traps.push({type:'doorfake',x:door.x-18,y:door.y,w:60,h:80});
+ player={x:48,y:380,w:27,h:42,vx:0,vy:0,on:false,jumpLock:false,invuln:0};
+ // checkpoint midway in long levels
+ checkpoint={x:Math.floor(world*.52),y:350};
+}
+function reset(){build(level)}
+function die(message='TRAPPED!'){if(dead||clear)return;dead=true;deathTimer=50;stateText.textContent=message+' — retry!';beep(90,.2)}
+function win(){if(clear||dead)return;clear=true;clearTimer=65;stateText.textContent=level===250?'YOU BEAT ALL 250 LEVELS!':'Level cleared!';beep(650,.15)}
+function hit(a,b){return a.x<b.x+b.w&&a.x+a.w>b.x&&a.y<b.y+b.h&&a.y+a.h>b.y}
+function update(){
+ frame++;
+ if(dead){if(--deathTimer<=0)reset();return}
+ if(clear){if(--clearTimer<=0){if(level<250)build(level+1);else stateText.textContent='LEGENDARY! Press R to replay.'}return}
+ const left=keys.ArrowLeft||keys.a||touch.left,right=keys.ArrowRight||keys.d||touch.right,jump=keys[' ']||keys.ArrowUp||keys.w||touch.jump;
+ let speed=3.8+Math.min(1.5,level*.006),jumpPower=11.8-Math.min(1.2,level*.004);
+ player.vx=(right?1:0)-(left?1:0);player.vx*=speed;player.x+=player.vx;player.x=clamp(player.x,0,world-player.w);
+ if(jump&&player.on&&!player.jumpLock){player.vy=-jumpPower;player.on=false;player.jumpLock=true;beep(320,.05)}
+ if(!jump)player.jumpLock=false;
+ player.vy=Math.min(15,player.vy+.58+Math.min(.22,level*.0008));player.y+=player.vy;player.on=false;
+ for(const p of platforms){
+   if(p.gone)continue;
+   if(player.vy>=0&&player.x+player.w>p.x&&player.x<p.x+p.w&&player.y+player.h>=p.y&&player.y+player.h-player.vy<=p.y+8){player.y=p.y-player.h;player.vy=0;player.on=true}
+ }
+ for(const t of traps){
+   if(t.type==='collapse'&&hit(player,{x:t.x,y:t.y-10,w:t.w,h:25})){t.t++;if(t.t>10)t.trigger=true}
+   if(t.type==='collapse'&&t.trigger)t.gone=true;
+   if(t.type==='pop'&&player.x+t.w>t.x-55&&player.x<t.x+t.w+10){t.trigger=true;t.t++}
+   if(t.type==='pop'&&t.trigger&&t.t>12)t.active=true;
+   if(t.type==='moving'){t.x=t.origin+Math.sin(frame*.055+t.phase)*55}
+   if(t.type==='falling'&&player.x>t.x-130&&player.x<t.x+150)t.active=true;
+   if(t.type==='falling'&&t.active){t.vy=Math.min(10,t.vy+.35);t.y+=t.vy}
+   if(t.type==='chaser'){if(player.x>t.origin-190)t.x-=.8+level*.008}
+   let danger=null;
+   if(t.type==='spikes')danger={x:t.x,y:t.y,w:t.w,h:t.h};
+   if(t.type==='pop'&&t.active)danger={x:t.x,y:t.y-28,w:t.w,h:t.h+28};
+   if(t.type==='moving')danger={x:t.x,y:t.y,w:t.w,h:t.h};
+   if(t.type==='falling'&&t.active)danger={x:t.x,y:t.y,w:t.w,h:t.h};
+   if(t.type==='chaser')danger={x:t.x,y:t.y,w:t.w,h:t.h};
+   if(t.type==='fake'&&hit(player,{x:t.x,y:t.y-10,w:t.w,h:24}))die('FAKE FLOOR!');
+   if(t.type==='doorfake'&&hit(player,t))die('THE EXIT WAS A LIE!');
+   if(danger&&hit(player,danger))die('SPIKED!'); 
+ }
+ // Hidden trap: certain floors vanish just after you commit to a jump
+ if(level%4===0&&player.x>300&&player.x<world-250&&frame%160===0){let p=platforms.find(q=>!q.gone&&player.x>q.x-20&&player.x<q.x+q.w+20);if(p)p.gone=true}
+ if(player.y>H+30)die('FELL INTO THE VOID!');
+ const door={x:world-90,y:(level%5===0?365:350),w:42,h:80};
+ if(hit(player,door))win();
+ if(player.x>checkpoint.x&&level>=10){checkpoint.x=world+999;stateText.textContent='Checkpoint passed… keep going!'}
+ camera=clamp(player.x-300,0,world-W);
+}
+function draw(){
+ g.clearRect(0,0,W,H);
+ let grad=g.createLinearGradient(0,0,0,H);grad.addColorStop(0,'#202844');grad.addColorStop(1,'#111421');g.fillStyle=grad;g.fillRect(0,0,W,H);
+ g.fillStyle='#59658a';for(let i=0;i<34;i++){let x=((i*97-camera*.18)%W+W)%W;g.fillRect(x,65+(i*53)%280,2+(i%3),2+(i%3))}
+ g.save();g.translate(-camera,0);
+ for(const p of platforms){if(p.gone)continue;g.fillStyle=p.kind==='stone'?'#8189a8':'#59658a';g.fillRect(p.x,p.y,p.w,p.h);g.fillStyle='#aab4d7';g.fillRect(p.x,p.y,p.w,6);g.fillStyle='#333b59';for(let x=p.x+10;x<p.x+p.w;x+=28)g.fillRect(x,p.y+18,3,Math.max(4,p.h-20))}
+ for(const t of traps){
+   if(t.gone)continue;
+   if(t.type==='spikes'||t.type==='pop'){let y=t.type==='pop'&&t.active?t.y-28:t.y;g.fillStyle='#ff5364';g.beginPath();let count=Math.max(2,Math.floor(t.w/13));for(let i=0;i<count;i++){let x=t.x+i*t.w/count;g.moveTo(x,y+t.h);g.lineTo(x+t.w/count/2,y);g.lineTo(x+t.w/count,y+t.h)}g.fill()}
+   if(t.type==='moving'||t.type==='falling'||t.type==='chaser'){g.fillStyle=t.type==='chaser'?'#b74cff':'#ff9f43';g.fillRect(t.x,t.y,t.w,t.h);g.fillStyle='#21182a';g.fillRect(t.x+7,t.y+6,5,5);g.fillRect(t.x+t.w-12,t.y+6,5,5)}
+   if(t.type==='fake'){g.fillStyle='#b2b9d2';g.fillRect(t.x,t.y,t.w,7)}
+   if(t.type==='doorfake'){g.strokeStyle='#ff4f60';g.lineWidth=5;g.strokeRect(t.x,t.y,t.w,t.h)}
+ }
+ const door={x:world-90,y:(level%5===0?365:350),w:42,h:80};
+ g.fillStyle='#e74758';g.fillRect(door.x,door.y,door.w,door.h);g.fillStyle='#ffb6ad';g.fillRect(door.x+7,door.y+8,door.w-14,door.h-8);g.fillStyle='#6b2639';g.beginPath();g.arc(door.x+30,door.y+44,3,0,Math.PI*2);g.fill();
+ // hero
+ g.fillStyle='#ffd166';g.fillRect(player.x,player.y,player.w,player.h);g.fillStyle='#26243b';g.fillRect(player.x+5,player.y+10,5,7);g.fillRect(player.x+17,player.y+10,5,7);g.fillStyle='#ff727b';g.fillRect(player.x+7,player.y-5,5,9);g.fillRect(player.x+18,player.y-5,5,9);g.fillRect(player.x+8,player.y+29,12,4);
+ g.restore();
+ if(dead||clear){g.fillStyle='#080a12bb';g.fillRect(0,0,W,H);g.textAlign='center';g.fillStyle='#fff';g.font='bold 39px system-ui';g.fillText(clear?(level===250?'250 LEVELS CONQUERED!':'LEVEL '+level+' CLEARED!'):'YOU GOT TROLLED!',W/2,H/2);g.font='18px system-ui';g.fillText(clear?'Prepare for something worse…':'Retrying…',W/2,H/2+38)}
+ g.textAlign='left';g.font='bold 14px system-ui';g.fillStyle='#ffffffaa';g.fillText('DIFFICULTY '+(level<10?'HARD':level<40?'VERY HARD':level<100?'NIGHTMARE':'DEVIL MODE'),18,25);
+}
+function loop(){update();draw();requestAnimationFrame(loop)}
+window.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','ArrowUp',' '].includes(e.key))e.preventDefault();keys[e.key]=true;if(e.key.toLowerCase()==='r')reset()});
+window.addEventListener('keyup',e=>keys[e.key]=false);
+function bind(id,k){let el=document.getElementById(id);let down=e=>{e.preventDefault();touch[k]=true},up=e=>{e.preventDefault();touch[k]=false};el.addEventListener('pointerdown',down);['pointerup','pointerleave','pointercancel'].forEach(ev=>el.addEventListener(ev,up))}
+bind('left','left');bind('right','right');bind('jump','jump');
+document.getElementById('restart').onclick=reset;document.getElementById('sound').onclick=()=>{sound=!sound;document.getElementById('sound').textContent='SOUND: '+(sound?'ON':'OFF')};
+build(1);loop();
+})();
+</script></body></html>
